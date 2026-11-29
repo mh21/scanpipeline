@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scanpipeline"
+version = "0.1.0"
+description = "Headless scan processor turning mailed scans into searchable PDFs and sidecars, staged for AI-assisted filing"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "reportlab",
+]
+
+[project.optional-dependencies]
+# ocrmypdf stays an optional extra until the engine decision lands (the
+# comparison investigation, DDR-3); it becomes a runtime dependency only
+# with the default-engine choice.
+ocrmypdf = [
+    "ocrmypdf",
+]
+dev = [
+    # Pinned: `make check`/CI and every contributor's `make setup` resolve
+    # the same linter, so a ruff release cannot flip CI red between runs —
+    # version bumps arrive as reviewable commits.
+    "ruff==0.17.6",
+]
+
+[project.scripts]
+scanpipeline = "scanpipeline.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["scanpipeline*"]
+
+[tool.ruff]
+output-format = "concise"
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+# https://docs.astral.sh/ruff/rules/
+select = ["ALL"]
+ignore = [
+    "BLE",    # flake8-blind-except — the error-handling convention is enforced by review; BLE is too blunt
+    "CPY001", # missing copyright notice (no repo-wide copyright header policy)
+    "EM",     # flake8-errmsg (EM)
+    "PT",     # pytest (not used — unittest)
+    "RSE",    # flake8-raise (RSE)
+    "S603",   # subprocess call: the engine runs a fixed local tool stack (tesseract, qpdf, pdfimages, …)
+    "S607",   # partial executable path: the engine invokes the tools by bare name, like the predecessor
+    "TC",     # type-checking-only imports — the repo forbids TYPE_CHECKING blocks by convention
+    "T201",   # print found (CLI output is legitimate)
+    "TRY003", # avoid specifying long messages outside the exception class
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "PLR0904", # tests can't have too many public methods
+    "PLR6301", # tests can have unused self
+    "PLR0914", # tests can have too many variables
+    "PLR0915", # tests can have too many statements
+    "PLR2004", # magic values are more readable in tests
+    "ANN401",  # typing.Any is fine in test mocks
+    "S106",    # hardcoded "passwords" in fixtures (POP3 config-fixture tests)
+    "SLF001",  # tests routinely exercise private helpers directly
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+force-single-line = true
+force-sort-within-sections = true
