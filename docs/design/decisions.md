@@ -145,3 +145,59 @@ the FastAPI viewer (headless by DDR-4). Rejected: copying the
 architecture wholesale (a database for ~7 documents a month is burden
 without a query surface); ignoring the precedent (it encodes the
 hard-won gate and documentation discipline this tool wants).
+
+## DDR-9 Default engine: ocrmypdf
+
+The [engine comparison](engine-comparison.md) resolves DDR-3's evidence
+gate: ocrmypdf is the default engine, the subprocess port the fallback.
+The decisive measurement: the vendored reportlab text layer silently
+loses 7.4% of recognized words in pdftotext extraction over the legacy
+corpus (up to 35% on a single page; 5–9% in the historical saved
+documents), while ocrmypdf's fpdf2 layer extracts ~100% of the same
+tesseract recognition — the loss is a text-layer rendering defect that
+had been present in production for years, and extracted text is the
+sidecar era's contract. ocrmypdf also produces ~4× smaller files (2,316
+vs 9,422 KiB over the 23-page corpus) and deskew is at parity (0.18°
+mean angle agreement with the vendored Deskew binary). The subprocess
+port stays buildable as the fallback and gets its text layer moved from
+reportlab to fpdf2, closing the word-drop defect class there; the
+engine interface's ≥98% pdftotext word-retention contract test binds
+both engines. Rejected: the subprocess port as default (keeps a
+measured text-loss defect and 4× the file size as the character of the
+archive's future documents).
+
+## DDR-10 Deskew border quality bar: white fill at native scan size
+
+Deskewed pages keep the scanner's native geometry with the rotation
+wedges filled white — no crop, no border normalization. The corpus
+evidence, measured in the engine comparison's quality-bar section:
+every dark corner region in the legacy corpus is document content (the
+Argenta statement's printed black corner emblem, header and footer text
+lines, a thin marginal rule touching one page's left edge), and the
+Epson's scan borders themselves measure white, so there is no scanner
+black to remove. The predecessor's auto-crop (`deskew -g c`) trimmed
+only white wedges and margin while injecting per-page size variance
+(2–5 distinct page sizes per document, up to 15 pt spread), so dropping
+it loses nothing measured. Border normalization — flood-filling
+edge-connected dark regions white — is rejected as content-destroying:
+it would whiten the emblem and the edge-touching rule; any future
+border policy must first classify dark regions as document content
+versus scanner artifact. Crop stays a `reprocess` option for pages from
+scanners that produce black beyond the paper edge. Rejected: keeping
+the auto-crop (size variance for zero benefit); border normalization
+(destroys edge-connected content, measured).
+
+## DDR-11 Language detection: single combined pass with a Hangul gate
+
+One combined tesseract pass per page (`-l deu+nld+eng+fra+kor`) plus
+enchant counts over the four Latin dictionaries, with a Hangul-ratio
+gate: a Korean-positive page is labeled `koreng` and gets a second
+`kor+eng` pass for a cleaner text layer. On the legacy corpus this
+agrees with the predecessor's five-pass argmin on 19 of 23 pages; the
+four disagreements are sparse pages whose `koreng` wins the user
+historically overrode anyway. Korean is a real archive language (the
+dog's Korean import papers, 15 saved pages with Hangul), which the
+Hangul ratio detects deterministically. OCR cost drops from ~10 s to
+~2 s per page. Rejected: the 5-pass scheme (5× the OCR cost to preserve
+wins the user overrode); LLM-based detection (violates the
+deterministic-processor separation of DDR-6).
