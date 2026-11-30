@@ -166,26 +166,38 @@ both engines. Rejected: the subprocess port as default (keeps a
 measured text-loss defect and 4× the file size as the character of the
 archive's future documents).
 
-## DDR-10 Deskew border quality bar: white fill at native scan size
+## DDR-10 Deskew border quality bar: no-invented-pixels crop
 
-Deskewed pages keep the scanner's native geometry with the rotation
-wedges filled white — no crop, no border normalization. The corpus
-evidence, measured in the engine comparison's quality-bar section:
-every dark corner region in the legacy corpus is document content (the
-Argenta statement's printed black corner emblem, header and footer text
-lines, a thin marginal rule touching one page's left edge), and the
-Epson's scan borders themselves measure white, so there is no scanner
-black to remove. The predecessor's auto-crop (`deskew -g c`) trimmed
-only white wedges and margin while injecting per-page size variance
-(2–5 distinct page sizes per document, up to 15 pt spread), so dropping
-it loses nothing measured. Border normalization — flood-filling
-edge-connected dark regions white — is rejected as content-destroying:
-it would whiten the emblem and the edge-touching rule; any future
-border policy must first classify dark regions as document content
-versus scanner artifact. Crop stays a `reprocess` option for pages from
-scanners that produce black beyond the paper edge. Rejected: keeping
-the auto-crop (size variance for zero benefit); border normalization
-(destroys edge-connected content, measured).
+Deskewed pages are cropped to the largest centered axis-aligned rectangle
+of original pixels — the `-g c` semantics of the vendored Deskew binary;
+the measurements live in the [engine
+comparison](engine-comparison.md)'s quality-bar section. Rotating a W×H
+page by θ leaves (W·cosθ − H·sinθ) × (H·cosθ − W·sinθ) of original pixels:
+the formula matches measured `-g c` outputs to the pixel in width (four
+corpus pages; heights trim slightly beyond it, same angle scale), and no
+output pixel is invented. The scanner-black triangles of skewed feeds (16
+signatures across the legacy corpus's 575 original page images) have legs
+∝ sinθ plus a paper-offset constant, and the crop's trim coefficient
+(H ≈ 3474 px at 300 DPI) exceeds the triangles' — the crop swallows the
+triangles exactly on the pages where they appear (a measured triangle
+band's edge goes from 15.0% dark pixels to 0.0%). The honest limit is
+black thicker than angle geometry explains (paper offset, short pages,
+double feeds): two such bands survived the predecessor's crop and landed
+in the archive (`2025-01-13-adfc-mitgliedsbeitrag.pdf`,
+`2025-03-20-bündnis-90-die-grünen-spendenbescheinigung.pdf`) — they become
+the skill's edge-darkness flag cases, not crop work. Per-page size
+variance (a few px ≈ 1–2 mm at typical angles) is accepted.
+
+The geometry stage — angle detection → rotate → no-invented-pixels crop →
+bilevel cleanup, the vendored Deskew `-b ff -g c` — runs shared in front
+of both engines; the engine choice covers OCR and the text layer, and the
+ocrmypdf path hands the engine an already-geometrically-fixed image.
+Rejected: white fill at native scan size (keeps the scanner-black
+triangles the crop removes and invents wedge pixels); border
+normalization — flood-filling edge-connected dark regions white —
+(content-destroying: the Argenta statement's printed corner emblem and
+edge-touching rules are document content, ~300 px deep against an
+angle-scale 10–40 px trim, and survive the crop).
 
 ## DDR-11 Language detection: single combined pass with a Hangul gate
 

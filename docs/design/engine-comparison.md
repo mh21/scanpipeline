@@ -93,9 +93,10 @@ The result appears atomically as `files/cur/<hex>/<page>/` via
    the `Skew angle found` output line into `deskewangle`
    (`pageprocessing.js:161`). Per the binary's usage text: max expected skew
    ±10° (`-a`, default), linear resampling (`-q`, default), auto threshold,
-   white background fill (`-b ff`), and **auto-crop** (`-g c`) — output
-   dimensions shrink to the content bounding box, so every page comes out
-   with its own size.
+   white background fill (`-b ff`), and **auto-crop** (`-g c`) — the
+   output is the largest centered axis-aligned rectangle of original
+   pixels (the no-invented-pixels crop, measured in the quality-bar
+   section), so every page comes out with its own size.
 7. **Thumbnails**: `convert -resize 128x128` and `1280x1280` JPEGs
    (`pageprocessing.js:164-176`).
 8. **OCR in every configured language** (`pageprocessing.js:178-205`): for
@@ -229,14 +230,16 @@ once its own deskew resamples the same image.
 
 ### Deskew: algorithm and border behavior
 
-This is the decisive difference.
+This is the sharpest difference between the engines and the subject of the
+quality-bar decision below.
 
 - **Vendored**: Deskew 1.30 by Marek Mauder (binary in the repo). Angle
   detection by projection-profile search over ±10° (its `-a` default) with
   0.01° skip threshold (`-l` default, per the binary's usage text); rotation
   with linear resampling (`-q` default); invoked with white background fill
   `-b ff` and **auto-crop `-g c`** (`pageprocessing.js:150-158`). Output
-  dimensions = content bounding box, different on every page.
+  dimensions = the largest centered axis-aligned rectangle of original
+  pixels (the no-invented-pixels crop), different on every page.
 - **ocrmypdf**: the angle comes from tesseract itself —
   `tesseract <image> stdout --psm 2` and the `Deskew angle` field of its
   output, converted from radians to degrees
@@ -410,10 +413,11 @@ more robust on sparse pages; both OCR equally well afterwards.
 The crop-vs-fill measurement (per-page table above):
 
 - **Vendored (crop)**: every page's output differs from its input and from
-  its siblings — 1–56 px trimmed per side depending on rotation and ink
-  extent. Within the five multi-page documents the output PDFs show 2–5
-  distinct page sizes; the spread reaches ~15 pt (5 mm) between the
-  smallest and largest page of one document.
+  its siblings — 1–56 px trimmed per side, set by each page's skew angle
+  (the inscribed-rectangle crop; see the quality bar below). Within the
+  five multi-page documents the output PDFs show 2–5 distinct page sizes;
+  the spread reaches ~15 pt (5 mm) between the smallest and largest page
+  of one document.
 - **ocrmypdf (fill)**: output dimensions equal the input page's (±1 px
   rounding). The only size variance left is the scanner's own (2423–2440 px
   wide across documents, ±1 px within one document) — ~1 pt.
@@ -515,71 +519,110 @@ Two divergences worth recording:
 
 ## The crop-vs-fill quality bar
 
-The old pipeline crops every deskewed page to its ink bounding box
-(`-g c`, `pageprocessing.js:156`); ocrmypdf rotates in place with white
-fill at the original canvas size (`_pipeline.py preprocess_deskew`). The
-measurements decide in favor of **fill** for this archive:
+The old pipeline crops every deskewed page (`-g c`,
+`pageprocessing.js:150-158`); ocrmypdf rotates in place with white fill at
+the original canvas size (`_pipeline.py preprocess_deskew`). The
+measurements decide in favor of **the crop** for this archive: it is pure
+rotation geometry, it removes the scanner-black triangles of skewed feeds,
+and its one failure mode is observable and flagged.
 
-1. **The Epson's page borders are already clean.** Measured on the corpus:
-   the outer 40 px band of every raw page averages pixel value 255 with
-   0.0% dark pixels. The crop's historical purpose — trimming the dirty
-   scan edges of the Doxie era (the same motivation as the `-level 40,75%`
-   cleanup, `pageprocessing.js:94-96`) — does not apply to this scanner.
-   What the crop actually removes here is 1–13 px of white margin plus the
-   rotation wedges, which fill would paint white anyway. Visually the two
-   outputs are indistinguishable on this corpus.
-2. **Crop injects per-page size variance; fill does not.** The crop box
-   depends on each page's rotation angle and ink extent, so pages of one
-   document come out 2–5 distinct sizes with a spread up to ~15 pt
-   (measured above, both in the re-run and in the historical saved
-   documents). Fill keeps the document uniform (±1 pt from the scanner's
-   own variance). Uniform pages view and print as one document; a
-   book/continuous-scroll view of mixed sizes is jumpy.
-3. **Neither choice loses content.** The crop box is the ink bounding box
-   (content-aware — it cannot cut ink), and fill keeps every pixel. The
-   hOCR coordinate mapping is internally consistent in both engines (each
-   OCRs the image it later renders), so alignment is not a discriminator.
-4. **Deskew quality is angle-source, not border-policy.** The engines'
-   angles agree within 0.4° on 21 of 23 pages with equal OCR quality.
+### The crop: the largest rectangle of original pixels
 
-Quality bar for scanpipeline: **deskew with white fill at the native scan
-size; no crop**. Both engines can meet it — the subprocess engine drops
-`-g c` from the Deskew invocation (the `-b ff` white fill stays,
-`pageprocessing.js:154`), ocrmypdf does it natively. Crop remains available
-in the subprocess engine as a `reprocess` option for hypothetical dirty-
-edge scans, not as the default.
+Rotating a W×H page by θ leaves wedges on the output canvas that hold no
+original pixels. The no-invented-pixels crop is the largest centered
+axis-aligned rectangle consisting entirely of original pixels:
 
-One consequence to record: with fill, the page image keeps the scanner's
-native size (~2424×3457 px ≈ 581.8×829.7 pt at 300 DPI — slightly smaller
-than true A4, 595.28×841.89 pt). Both engines preserve this, as the old
-system did; normalizing to exact A4 would rescale every page for no
-measured benefit and is left out.
+```text
+width  = W·cosθ − H·sinθ
+height = H·cosθ − W·sinθ
+```
 
-### Dark border regions are document content
+The crop trims ~H·sinθ horizontally and ~W·sinθ vertically, and this is
+what Deskew's `-g c` does — established in a controlled experiment (deskew
+with and without `-g c` on four corpus pages): the predicted crop widths
+(2428/2401/2412/2389 px) match the measured `-g c` outputs exactly, and
+the measured heights are trimmed slightly beyond the formula (Deskew
+insets further) on the same angle scale. The purity property: the output
+contains only original scan pixels — no fill anywhere. The crop is defined
+by angle geometry alone, so what it removes at the edges is exactly the
+angle-scale band: ~10–40 px at the corpus's typical angles.
 
-The clean-borders measurement above was challenged during review: dark
-corner regions in the corpus were initially misread as scanner black. The
-user identified the largest of them — the corner mass on `5fbcabef/11`, a
-page of the Argenta kosten-lasten-overzicht statement — as the page's
-printed black corner emblem. Zoomed inspection confirms every measured
-dark border or corner region in the corpus is document content: the
-Argenta corner emblem (structured graphics, ~61% of a 300×300 px corner
-region, present through crop and fill alike), header and footer text
-lines, and a thin marginal rule touching the left edge of `1447b484/2`.
+### The crop swallows the scanner-black triangles
 
-The challenge confirms the measurement rather than overturning it: the
-dark regions are printed on the paper, and the Epson's borders themselves
-are white — there is no scanner black to remove in this archive, and the
-clean-borders claim stands. Border normalization — flood-filling
-edge-connected dark regions white — was considered as an additional step
-and is rejected as content-destroying: it would whiten the emblem and the
-edge-touching rule. Any future border policy must first classify dark
-regions as document content versus scanner artifact. The crop (`-g c`)
-never removed any dark region either: it trims the rotation wedges
-(measured 10–20 px on the 0.17°-skew `5fbcabef/11`) and white margin
-only — with the dark regions being content, there is nothing for a border
-policy to remove. Crop remains a `reprocess` option for scanners that do
-produce black beyond the paper edge.
+A skewed feed shows the scanner's dark bed beyond the paper edge: thin
+solid black triangles along the page edges. An exhaustive scan of all 575
+original page images in the legacy corpus finds 16 corner triangle
+signatures; the classic thin example is `5fbcabef/11`'s left-edge strip
+(39 px × 324 px, solid). The triangles' legs grow with the skew angle —
+∝ sinθ, plus a paper-offset constant — and the crop's trim coefficient
+(H ≈ 3474 px at 300 DPI) exceeds the triangles': the crop removes the
+triangles exactly on the pages where they appear. Measured: `3bab87d0/6`'s
+bottom edge goes from 15.0% dark pixels to 0.0% after `-g c`.
+
+### The honest limit: black thicker than angle geometry
+
+The crop fails only where the black is thicker than angle geometry
+explains — paper offset, short pages, double feeds. Two measured
+survivors: `13bfe76c/3`'s ~100 px bottom band and `56829ecddb/2`'s large
+top band passed through `-g c` and landed in the archive
+(`2025-01-13-adfc-mitgliedsbeitrag.pdf`,
+`2025-03-20-bündnis-90-die-grünen-spendenbescheinigung.pdf`). These become
+the skill's edge-darkness flag cases: the sidecar measures edge darkness,
+the skill flags the page for review, and the fix is human — thicker black
+is a feed problem, not a geometry problem.
+
+### Per-page size variance, accepted
+
+The crop box is a function of each page's skew angle, so the pages of one
+document come out with slightly different sizes: a few px per side at the
+corpus's typical angles (≈1–2 mm at 300 DPI), up to ~56 px (≈5 mm) on the
+most skewed corpus page (1.33°). The variance is accepted: the differences
+are small against the page, and removing them would require either
+invented fill or content rescaling. Pages keep the scanner's native
+geometry minus the angle-scale trim (~2424×3457 px ≈ 581.8×829.7 pt at
+300 DPI — slightly smaller than true A4, 595.28×841.89 pt); rescaling to
+exact A4 stays out for the same reason.
+
+### Rejected alternatives
+
+- **White fill at native scan size** (ocrmypdf's native border behavior):
+  the rotation wedges fill white, but the scanner-black triangles are
+  original pixels well inside the native canvas — fill keeps every one of
+  them, and the output mixes scanner black with invented white. The
+  predecessor's crop removed the triangles; fill would reintroduce them.
+- **Border normalization** — flood-filling edge-connected dark regions
+  white — is content-destroying: the Argenta statement's printed corner
+  emblem and an edge-touching marginal rule are document content (see the
+  classification below). Any future border policy must first classify dark
+  regions as document content versus scanner artifact.
+
+Quality bar for scanpipeline: **deskew with the no-invented-pixels crop
+(the `-g c` semantics); per-page size variance accepted**. The geometry
+stage — angle detection → rotate → no-invented-pixels crop → bilevel
+cleanup, the vendored Deskew invocation — is shared by both engines, and
+the engine choice covers OCR and the text layer (see the engine interface
+spec). On the ocrmypdf path the processor pre-deskews and hands ocrmypdf
+an already-geometrically-fixed image.
+
+### Dark border regions: document content and scanner triangles
+
+Dark border regions in the corpus divide into two populations, and the
+distinction carries the border policy:
+
+- **Document content**: the corner mass on `5fbcabef/11` — a page of the
+  Argenta kosten-lasten-overzicht statement — is the page's printed black
+  corner emblem (structured graphics, ~61% of a 300×300 px corner region,
+  present through crop and fill alike); other dark borders are header and
+  footer text lines and a thin marginal rule touching the left edge of
+  `1447b484/2`. The emblem sits ~300 px deep against the crop's
+  angle-scale trim of 10–40 px, so content survives the crop.
+- **Scanner triangles**: the thin solid edge strips of skewed feeds — 16
+  signatures across the 575 original page images, legs ∝ sinθ — which the
+  crop swallows (above).
+
+Border normalization would whiten the emblem and the edge-touching rule;
+the crop removes exactly the angle-scale population and keeps the content
+population.
 
 ## Language detection: keep the 5-pass scheme or go cheaper?
 
@@ -643,8 +686,9 @@ matches or beats the vendored chain:
 - **File size**: ~4× smaller (2,316 vs 9,422 KiB over the corpus) through
   appropriate codecs (JPEG for color, 1-bit Flate for text pages) instead
   of reportlab's uniform 8-bit RGB Flate.
-- **Page geometry**: uniform pages at native scan size (the chosen quality
-  bar) without owning any cropping logic.
+- **Page geometry**: engine-independent — the shared geometry stage (the
+  vendored Deskew `-b ff -g c`) deskews and crops for both engines, so
+  geometry is not an engine differentiator (the quality bar above).
 - **Recognition**: identical — both engines run the same tesseract over
   near-identical images; enchant counts and word counts agree within
   noise.
@@ -670,10 +714,10 @@ The risks of the ocrmypdf default are bounded and mitigated:
   with little text where Deskew 1.30 still measures ~0.6° — OCR quality is
   unaffected (measured); the sidecar records the angle and the engine.
 - **Cleanup parity**: ocrmypdf has no `-level 40,75%` equivalent and its
-  `--remove-background` is unimplemented in 17.14.2 — irrelevant for this
-  scanner (borders measured clean, and the old system's default never
-  applied the conversion automatically, `pageprocessing.js:87` only
-  converts on explicit override).
+  `--remove-background` is unimplemented in 17.14.2 — moot, because the
+  bilevel cleanup runs in the shared geometry stage before either engine
+  (and the old system applied the conversion only on explicit override
+  anyway, `pageprocessing.js:87`).
 - **Version pinning**: ocrmypdf is an active project with behavior changes
   across minors (e.g. `--remove-background`'s temporary removal); pin the
   version in the project venv and re-run this benchmark's spot checks on
@@ -681,26 +725,32 @@ The risks of the ocrmypdf default are bounded and mitigated:
 
 The **subprocess port stays** as the second engine (D-O3's dual-engine
 decision): it is the proven fallback for parallel-running the successor
-against the old app's outputs, it owns the bilevel-cleanup and crop options
-as `reprocess` escapes, and it produces per-language artifacts natively if
-the combined-pass scheme ever needs revisiting. It is not the default.
+against the old app's outputs, and it produces per-language artifacts
+natively if the combined-pass scheme ever needs revisiting. It is not the
+default.
 
 ### Engine interface spec
 
-Both implementations produce the same per-page and per-document outputs;
-the sidecar writer is engine-agnostic (plan step 8 consumes only this):
+The geometry stage runs before engine dispatch and is shared by both
+engines: angle detection → rotate → no-invented-pixels crop → bilevel
+cleanup — the vendored Deskew invocation `-b ff -g c` (`-f b1` on bilevel
+pages, `pageprocessing.js:150-158`). The engine choice covers OCR and the
+text layer; on the ocrmypdf path the processor pre-deskews and hands
+ocrmypdf an already-geometrically-fixed image. Both implementations
+produce the same per-page and per-document outputs; the sidecar writer is
+engine-agnostic (plan step 8 consumes only this):
 
 ```python
 @dataclass
 class PageResult:
     page_number: int              # 1-based, in document order
-    image: Path                   # final page image (deskewed, fill, native size)
+    image: Path                   # final page image (shared geometry stage: deskewed + cropped)
     preview: Path                 # ≤1280 px JPEG for flagged-page review
     text: str                     # extracted OCR text (UTF-8)
     word_count: int
     language: str                 # detected/selected language key
     language_scores: dict[str, int]   # enchant error count per language (+ hangul ratio)
-    deskew_angle: float           # degrees, engine-reported
+    deskew_angle: float           # degrees, from the shared geometry stage
     orientation_correction: int    # 0/90/180/270 (OSD; pending traineddata)
     image_dimensions: tuple[int, int]  # final image px
     page_size_pt: tuple[float, float]   # output PDF page size
@@ -721,21 +771,32 @@ Contract details both engines must honor:
   in `PageResult.text` on Latin-script pages (the regression test for the
   word-drop defect class; ocrmypdf measured ~100%, the vendored layer
   92.6%).
-- Page geometry: white-fill deskew at native scan size, uniform within a
-  document (the quality bar above).
+- Page geometry: fixed by the shared geometry stage before either engine
+  runs — both engines consume its deskewed, cropped image; per-page size
+  variance is accepted (the quality bar above).
 - Language detection runs outside the engines (shared code): one combined
   `tesseract -l deu+nld+eng+fra+kor` pass + enchant + Hangul ratio; the
   engine then renders with the chosen language.
 - Determinism: same inputs + same engine version + same parameters ⇒ same
   outputs (hashes recorded in the processing record).
 
+Contributing the crop to upstream OCRmyPDF as an opt-in `--deskew-crop`
+mode is a parked candidate: after rotation, crop to the largest centered
+axis-aligned rectangle of original pixels — deterministic geometry, no
+detection heuristics. Upstream #520 (remove grey/black frame after deskew)
+was declined on reliability grounds, but that covered heuristic frame
+removal; #1737 (`--deskew-transform` sidecar) shows appetite for exposed
+deskew parameters. Until such a mode lands, the shared vendored-Deskew
+stage covers the ocrmypdf path.
+
 ### Override-to-reprocess mapping (condensed)
 
 From the inventory table: rotation and language land as `reprocess`
 flags (`--rotate`, `--set-language`) with OSD as the auto rule once the
-traineddata lands; deskew mode stays `reprocess --deskew enabled|disabled`
-(crop drops out of the interface — fill is the bar); imagetype override
-survives only in the subprocess engine (`--imagetype`); page removal is
+traineddata lands; deskew mode stays
+`reprocess --deskew enabled|nocrop|disabled`, applied in the shared
+geometry stage (the crop is the quality bar); imagetype override survives
+as `reprocess --imagetype`, applied in the same stage; page removal is
 auto (blank detection) plus `reprocess --drop/--undrop`; reorder/invert
 are skill-flagged fixes via `reprocess --reorder/--reverse`; split, join,
 group reorder, text-search sorting, filename editing, undo, and upload
